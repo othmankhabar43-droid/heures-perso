@@ -9,6 +9,7 @@ const DEFAULT_JOBS = [
   {id:'spectaculaire', label:'Spectaculaire', color:'#db2777'},
   {id:'spectaculaireGrua', label:'Spectaculaire (grua)', color:'#b45309'},
   {id:'structures', label:'Structures', color:'#f4da00'},
+  {id:'structureSides', label:'Installation structures (côtés)', color:'#84cc16'},
   {id:'scrap', label:'Scrap', color:'#64748b'},
 ];
 const PALETTE = ['#0891b2','#65a30d','#9333ea','#e11d48','#0d9488','#ca8a04','#4f46e5','#c2410c'];
@@ -47,7 +48,13 @@ if (!Array.isArray(state.settings.jobs) || !state.settings.jobs.length) {
 if ((state.version||0) < 4 && !state.settings.jobs.some(j => j.id === 'scrap')) {
   state.settings.jobs.push({...DEFAULT_JOBS.find(j => j.id === 'scrap')});
 }
-state.version = 4;
+// v4 -> v5: add "Installation structures (côtés)" right after "Structures" for existing users (once)
+if ((state.version||0) < 5 && !state.settings.jobs.some(j => j.id === 'structureSides')) {
+  const nj = {...DEFAULT_JOBS.find(j => j.id === 'structureSides')};
+  const at = state.settings.jobs.findIndex(j => j.id === 'structures');
+  if (at >= 0) state.settings.jobs.splice(at + 1, 0, nj); else state.settings.jobs.push(nj);
+}
+state.version = 5;
 const S = () => state.settings;
 const JOBS = () => S().jobs;
 const userName = () => (S().name || '').trim();
@@ -85,16 +92,46 @@ function retrigger(el, cls){ el.classList.remove('pop','popdown'); void el.offse
 function countTo(el, to, fmt){
   const from = Number(el.dataset.val || 0); el.dataset.val = to;
   if (reduceMotion() || from === to) { el.textContent = fmt(to); return; }
-  const t0 = performance.now(), dur = 600;
-  cancelAnimationFrame(el._raf);
+  const t0 = performance.now(), dur = 650;
+  cancelAnimationFrame(el._raf); bump(el.closest('.tile') || el, 1.05);
   const step = now => { const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1-p, 3);
     el.textContent = fmt(from + (to - from) * e); if (p < 1) el._raf = requestAnimationFrame(step); };
   el._raf = requestAnimationFrame(step);
 }
 const fmtInt = v => String(Math.round(v));
+const SPRING = 'cubic-bezier(.2,1.7,.4,1)', EASE_OUT = 'cubic-bezier(.2,.8,.2,1)';
+// spring-like scale "bump" (transform only, WAAPI); skipped with reduced motion
+function bump(el, amt = 1.12){
+  if (!el || !el.animate || reduceMotion()) return;
+  if (el._bump) el._bump.cancel();
+  el._bump = el.animate([{transform:'scale(1)'},{transform:`scale(${amt})`,offset:.35},{transform:'scale(.97)',offset:.65},{transform:'scale(1)'}], {duration:360, easing:'ease-out'});
+}
+// number roll: new value slides in from below (up) or above (down) with a springy ease
+function roll(q, value, dir){
+  const n = q.firstElementChild; n.textContent = value;
+  if (reduceMotion() || !n.animate) return;
+  if (n._roll) n._roll.cancel();
+  n._roll = n.animate([{transform:`translateY(${dir>0?58:-58}%)`,opacity:0},{transform:'translateY(0)',opacity:1}], {duration:300, easing:SPRING});
+  bump(q, dir > 0 ? 1.28 : .82);
+}
+// haptic feel: vibrate on Android; on iOS Safari 17.4+ a hidden switch checkbox gives a light tap (best-effort)
+function haptic(){
+  try { if (navigator.vibrate) { navigator.vibrate(8); return; } const l = $('#hapt'); if (l) l.click(); } catch(e){}
+}
+// ripple + press feedback on every button
+document.addEventListener('pointerdown', e => {
+  const b = e.target.closest && e.target.closest('.btn,.step,.icon-btn,.mini');
+  if (!b || b.disabled) return;
+  haptic();
+  if (reduceMotion()) return;
+  const r = b.getBoundingClientRect(), size = Math.max(r.width, r.height) * 2.1;
+  const sp = document.createElement('span'); sp.className = 'rip';
+  sp.style.cssText = `width:${size}px;height:${size}px;left:${e.clientX - r.left - size/2}px;top:${e.clientY - r.top - size/2}px`;
+  b.appendChild(sp); sp.addEventListener('animationend', () => sp.remove());
+}, {passive:true});
 
 // ---------- render ----------
-let slideDir = '';
+let slideDir = '', prevReached = null;
 function render(){
   const mon = parseIso(state.current), w = week();
   $('#weekRange').textContent = 'Semaine du ' + fmtShort(mon) + ' au ' + fmtShort(addDays(mon,4)) + ' ' + addDays(mon,4).getFullYear();
@@ -118,9 +155,9 @@ function render(){
         <input type="number" inputmode="numeric" min="0" max="24" data-f="h" value="${d.h||''}" placeholder="0"><span class="u">h</span>
         <input type="number" inputmode="numeric" min="0" max="59" data-f="m" value="${d.m||''}" placeholder="00"><span class="u">min</span></div>
       <div class="jobs">${JOBS().map(j => `
-        <div class="job" style="--c:${j.color};--on:${onColor(j.color)}"><span class="name">${esc(j.label)}</span>
+        <div class="job${(d.jobs[j.id]||0) > 0 ? ' on' : ''}" style="--c:${j.color};--on:${onColor(j.color)}"><span class="name">${esc(j.label)}</span>
           <button class="step" data-j="${j.id}" data-d="-1" aria-label="moins ${esc(j.label)}">−</button>
-          <span class="qty" data-q="${j.id}">${d.jobs[j.id]||0}</span>
+          <span class="qty" data-q="${j.id}"><span class="qn">${d.jobs[j.id]||0}</span></span>
           <button class="step plus" data-j="${j.id}" data-d="1" aria-label="plus ${esc(j.label)}">+</button></div>`).join('')}
       </div>`;
     const hIn = card.querySelector('[data-f="h"]'), mIn = card.querySelector('[data-f="m"]');
@@ -132,44 +169,55 @@ function render(){
         hIn.value = d.h || ''; mIn.value = d.m || '';
       }
       save();
-      card.querySelector('.daytot').textContent = fmtHM(dayMin(d));
+      card.querySelector('.daytot').textContent = fmtHM(dayMin(d)); bump(card.querySelector('.daytot'), 1.15);
       updateSummary();
     }));
     card.querySelectorAll('input[type="number"]').forEach(inp => inp.addEventListener('input', () => {
       let v = parseInt(inp.value, 10); if (isNaN(v) || v < 0) v = 0;
       const max = inp.dataset.f === 'h' ? 24 : 59; if (v > max) { v = max; inp.value = v; }
       d[inp.dataset.f] = v; save();
-      card.querySelector('.daytot').textContent = fmtHM(dayMin(d));
+      card.querySelector('.daytot').textContent = fmtHM(dayMin(d)); bump(card.querySelector('.daytot'), 1.12);
       updateSummary();
     }));
     card.querySelectorAll('.step').forEach(b => b.addEventListener('click', () => {
       const id = b.dataset.j, delta = Number(b.dataset.d), before = Number(d.jobs[id])||0;
       d.jobs[id] = Math.max(0, before + delta);
-      const q = card.querySelector(`[data-q="${id}"]`); q.textContent = d.jobs[id];
-      if (d.jobs[id] !== before) retrigger(q, delta > 0 ? 'pop' : 'popdown');
-      if (navigator.vibrate) navigator.vibrate(8);
+      const q = card.querySelector(`[data-q="${id}"]`);
+      if (d.jobs[id] !== before) { roll(q, d.jobs[id], delta); q.closest('.job').classList.toggle('on', d.jobs[id] > 0); }
+      else bump(b, .9);
       save(); updateSummary();
     }));
     main.appendChild(card);
   });
-  buildSummary(); updateSummary();
+  prevReached = null; buildSummary(); updateSummary();
   const wd = new Date().getDay(), endOfWeek = wd === 5 || wd === 6 || wd === 0;
   const isCur = state.current === iso(mondayOf(new Date()));
   $('#pdfBtn').classList.toggle('friday', endOfWeek && isCur);
   $('#pdfBtn').textContent = endOfWeek && isCur ? '🎉 Fin de semaine — Générer le PDF' : '📄 Générer le PDF';
 }
 
+const RING_R = 50, RING_C = 2 * Math.PI * RING_R;
 function buildSummary(){
   const s = S();
   $('#summary').innerHTML = `<h2>Résumé de la semaine</h2>
     <div class="sumgrid">
-      <div class="tile total"><div class="k">Total heures</div><div class="v" id="vTotal">0 h 00</div></div>
-      <div class="tile over" id="tOver"><div class="k">Heures supp. (+${s.overFrom} h)</div><div class="v" id="vOver">0 h 00</div></div>
-      <div class="progress"><div class="ptrack"><div class="pfill" id="pFill"></div><i class="pmark" id="mB"></i></div>
-        <div class="plabels"><span id="lB">${s.overFrom} h</span></div></div>
-      ${JOBS().map(j => `<div class="tile job-t" style="--c:${j.color}"><div class="k">${esc(j.label)}</div><div class="v" data-t="${j.id}">0</div></div>`).join('')}
+      <div class="tile total glow" style="--i:0"><div class="k">Total heures</div><div class="v" id="vTotal">0 h 00</div></div>
+      <div class="tile over" id="tOver" style="--i:1"><div class="k">Heures supp. (+${s.overFrom} h)</div><div class="v" id="vOver">0 h 00</div></div>
+      <div class="goal" id="goal" style="--i:2">
+        <div class="ringwrap" id="ringWrap">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="rtrack" cx="60" cy="60" r="${RING_R}"/>
+            <circle class="rfill" id="rFill" cx="60" cy="60" r="${RING_R}" stroke-dasharray="${RING_C.toFixed(2)}" stroke-dashoffset="${RING_C.toFixed(2)}"/>
+            <circle class="rover" id="rOver" cx="60" cy="60" r="${RING_R}" stroke-dasharray="${RING_C.toFixed(2)}" stroke-dashoffset="${RING_C.toFixed(2)}"/>
+          </svg>
+          <div class="rcenter"><b id="rPct">0 %</b><small>de ${s.overFrom} h</small></div>
+        </div>
+        <div class="gtext"><div class="gk">Objectif de la semaine</div><div class="gv" id="gMsg">—</div><div class="gs" id="gSub"></div></div>
+      </div>
+      ${JOBS().map((j,i) => `<div class="tile job-t" style="--c:${j.color};--i:${i+3}"><div class="k">${esc(j.label)}</div><div class="v" data-t="${j.id}">0</div></div>`).join('')}
     </div>`;
   $('#summary').querySelectorAll('.v').forEach(v => v.dataset.val = 0);
+  $('#rPct').dataset.val = 0;
 }
 function updateSummary(){
   const t = totals(week());
@@ -177,14 +225,28 @@ function updateSummary(){
   countTo($('#vOver'), t.over, fmtHM);
   $('#tOver').classList.toggle('glow', t.over > 0);
   JOBS().forEach(j => { const el = $(`[data-t="${j.id}"]`); if (el) countTo(el, t.jobs[j.id], fmtInt); });
-  const scale = Math.max(t.b * 1.2, t.min, 60);
-  $('#pFill').style.transform = `scaleX(${Math.min(1, t.min/scale)})`;
-  $('#pFill').className = 'pfill ' + (t.min > t.b ? 's2' : 's0');
-  const pct = t.b/scale*100;
-  $('#mB').style.left = pct + '%'; $('#lB').style.left = pct + '%';
+  // progress ring toward the overtime threshold (overFrom, 24 h by default); overtime wraps around in red
+  const b = t.b, frac = b > 0 ? Math.min(1, t.min / b) : (t.min > 0 ? 1 : 0), ofrac = b > 0 ? Math.min(1, t.over / b) : (t.over > 0 ? 1 : 0);
+  $('#rFill').style.strokeDashoffset = (RING_C * (1 - frac)).toFixed(2);
+  $('#rOver').style.strokeDashoffset = (RING_C * (1 - ofrac)).toFixed(2);
+  countTo($('#rPct'), b > 0 ? t.min / b * 100 : 0, v => Math.round(v) + ' %');
+  const reached = b > 0 ? t.min >= b : false, over = t.over > 0;
+  const g = $('#goal'); g.classList.toggle('done', reached && !over); g.classList.toggle('over', over);
+  const nb = x => x.replace(/ /g, '\u00a0');
+  $('#gMsg').textContent = over ? 'Heures supp. : ' + nb(fmtHM(t.over)) : reached ? 'Objectif atteint 🎉' : 'Encore ' + nb(fmtHM(b - t.min));
+  $('#gSub').textContent = over ? 'Au-delà de ' + S().overFrom + ' h' : reached ? S().overFrom + ' h complétées' : fmtHM(t.min) + ' sur ' + fmtHM(b);
+  if (prevReached !== null && reached && !prevReached) celebrate();
+  prevReached = reached;
+}
+function celebrate(){
+  const w = $('#ringWrap'); w.classList.remove('hit'); void w.offsetWidth; w.classList.add('hit');
+  bump(w, 1.12); confetti(); toast('40 h atteintes 🎉'.replace('40', String(S().overFrom)));
+  try { if (navigator.vibrate) navigator.vibrate([12, 40, 18]); } catch(e){}
 }
 
-function goWeek(mon, dir){ state.current = iso(mondayOf(mon)); save(); slideDir = reduceMotion() ? '' : dir; render(); window.scrollTo({top:0, behavior: reduceMotion() ? 'auto' : 'smooth'}); }
+function goWeek(mon, dir){
+  const wr = $('#weekRange'); if (wr.animate && !reduceMotion()) wr.animate([{transform:`translateX(${dir==='slide-l'?-22:22}px)`,opacity:0},{transform:'none',opacity:1}], {duration:380, easing:EASE_OUT});
+  state.current = iso(mondayOf(mon)); save(); slideDir = reduceMotion() ? '' : dir; render(); window.scrollTo({top:0, behavior: reduceMotion() ? 'auto' : 'smooth'}); }
 $('#prevWeek').onclick = () => goWeek(addDays(parseIso(state.current), -7), 'slide-l');
 $('#nextWeek').onclick = () => goWeek(addDays(parseIso(state.current), 7), 'slide-r');
 $('#weekPicker').onchange = e => { if (e.target.value) goWeek(parseIso(e.target.value), e.target.value < state.current ? 'slide-l' : 'slide-r'); };
@@ -200,9 +262,9 @@ $('#resetBtn').onclick = () => {
 
 // ---------- settings ----------
 let draftJobs = [];
-function renderJobEditor(){
+function renderJobEditor(anim){
   const ed = $('#jobEditor');
-  ed.innerHTML = draftJobs.map((j,i) => `<div class="jrow" data-i="${i}">
+  ed.innerHTML = draftJobs.map((j,i) => `<div class="jrow${anim === 'all' || (anim === 'last' && i === draftJobs.length-1) ? ' rin' : ''}" style="--i:${anim === 'all' ? Math.min(i, 12) : 0}" data-i="${i}">
       <input type="color" value="${j.color}" aria-label="Couleur">
       <input type="text" value="${esc(j.label)}" placeholder="Nom de la tâche" maxlength="30">
       <button class="mini" data-a="up" aria-label="Monter" ${i===0?'disabled':''}>↑</button>
@@ -223,7 +285,7 @@ function renderJobEditor(){
 }
 function openSettings(){
   $('#setName').value = S().name; $('#setOver').value = S().overFrom;
-  draftJobs = JOBS().map(j => ({...j})); renderJobEditor();
+  draftJobs = JOBS().map(j => ({...j})); renderJobEditor('all');
   $('#settings').hidden = false; $('#settings').classList.remove('enter'); void $('#settings').offsetWidth; $('#settings').classList.add('enter');
   window.scrollTo({top:0});
 }
@@ -232,11 +294,11 @@ $('#setCancel').onclick = () => { $('#settings').hidden = true; };
 $('#addJob').onclick = () => {
   const used = new Set(draftJobs.map(j => j.color));
   draftJobs.push({ id: 'job_' + Date.now().toString(36), label: '', color: PALETTE.find(c => !used.has(c)) || PALETTE[draftJobs.length % PALETTE.length] });
-  renderJobEditor(); const inputs = $('#jobEditor').querySelectorAll('input[type=text]'); inputs[inputs.length-1].focus();
+  renderJobEditor('last'); const inputs = $('#jobEditor').querySelectorAll('input[type=text]'); inputs[inputs.length-1].focus();
 };
 $('#resetJobs').onclick = () => {
-  if (!confirm('Remettre la liste par défaut (Lona, Papers, …, Structures) ?')) return;
-  draftJobs = DEFAULT_JOBS.map(j => ({...j})); renderJobEditor();
+  if (!confirm('Remettre la liste par défaut (Lona, Papers, …, Structures, Installation structures (côtés), Scrap) ?')) return;
+  draftJobs = DEFAULT_JOBS.map(j => ({...j})); renderJobEditor('all');
 };
 $('#setSave').onclick = () => {
   let ov = parseFloat($('#setOver').value);
@@ -269,6 +331,17 @@ let logoData = null;
   const img = new Image(); img.onload = () => { try { const cv = document.createElement('canvas'); cv.width = cv.height = 160;
     cv.getContext('2d').drawImage(img,0,0,160,160); logoData = cv.toDataURL('image/png'); } catch(e){} }; img.src = 'assets/logo-160.png';
 })();
+// ---------- PDF = espagnol uniquement (l'interface de l'app reste en français) ----------
+const DIAS_ES = ['Lunes','Martes','Miércoles','Jueves','Viernes'];
+const MESES_ES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const fmtLongEs = d => `${d.getDate()} de ${MESES_ES[d.getMonth()]} de ${d.getFullYear()}`;
+const fmtShortEs = d => `${d.getDate()} ${MESES_ES[d.getMonth()].slice(0,3)}.`.replace('sept.','sep.');
+function rangeTextEs(mon){ const fri = addDays(mon,4); return `${mon.getDate()} de ${MESES_ES[mon.getMonth()]}${mon.getFullYear()!==fri.getFullYear()?' de '+mon.getFullYear():''} al ${fmtLongEs(fri)}`; }
+// built-in jobs get a Spanish label in the PDF (only if the user did not rename them); brand-like names stay as is
+const JOB_ES = { lona:['Lona','Lona'], papers:['Papers','Papers'], papersPremium:['Papers premium','Papers premium'], oneSheet:['One sheet','One sheet'],
+  spectaculaire:['Spectaculaire','Spectaculaire'], spectaculaireGrua:['Spectaculaire (grua)','Spectaculaire (grúa)'], structures:['Structures','Estructuras'],
+  structureSides:['Installation structures (côtés)','Instalación de estructuras (lados)'], scrap:['Scrap','Desechos (scrap)'] };
+const jobLabelEs = j => (JOB_ES[j.id] && j.label === JOB_ES[j.id][0]) ? JOB_ES[j.id][1] : j.label;
 function buildPdf(){
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
@@ -284,26 +357,26 @@ function buildPdf(){
   doc.setTextColor(...YEL); doc.setFont('helvetica','bold'); doc.setFontSize(11);
   doc.text('AZ TECH MANIA', tx, 32);
   doc.setTextColor(255,255,255); doc.setFontSize(22);
-  doc.text('Rapport hebdomadaire des heures', tx, 56);
+  doc.text('Informe semanal de horas', tx, 56);
   doc.setFont('helvetica','normal'); doc.setFontSize(12);
-  doc.text(`${userName() ? userName() + '   •   ' : ''}Semaine du ${rangeText(mon)}`, tx, 78);
+  doc.text(`${userName() ? 'Nombre: ' + userName() + '   •   ' : ''}Semana del ${rangeTextEs(mon)}`, tx, 78);
   doc.setFontSize(9); doc.setTextColor(200,205,200);
-  doc.text(`Généré le ${fmtLong(new Date())} à ${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`, W-40, 78, {align:'right'});
+  doc.text(`Generado el ${fmtLongEs(new Date())} a las ${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`, W-40, 32, {align:'right'});
 
-  const overLabel = `Heures supp. (+${s.overFrom} h)`;
-  const head = [['Jour','Date','Heures', ...jobs.map(j => j.label), overLabel]];
-  const body = w.days.map((d,i) => [DAYS[i], fmtShort(addDays(mon,i)) + (d.start && d.end ? `\n${d.start}–${d.end}` : ''), fmtHM(dayMin(d)), ...jobs.map(j => String(d.jobs[j.id]||0)), '']);
+  const overLabel = `Horas extra (+${s.overFrom} h)`;
+  const head = [['Día','Fecha','Horas', ...jobs.map(jobLabelEs), overLabel]];
+  const body = w.days.map((d,i) => [DIAS_ES[i], fmtShortEs(addDays(mon,i)) + (d.start && d.end ? `\n${d.start}–${d.end}` : ''), fmtHM(dayMin(d)), ...jobs.map(j => String(d.jobs[j.id]||0)), '']);
   const foot = [['TOTAL','', fmtHM(t.min), ...jobs.map(j => String(t.jobs[j.id])), fmtHM(t.over)]];
   const overCol = head[0].length - 1;
-  const many = jobs.length > 7;
+  const many = jobs.length > 7, dense = jobs.length > 8;
   doc.autoTable({
     head, body, foot, startY: 126, theme: 'grid', showFoot: 'lastPage',
     margin: { left: 40, right: 40 },
-    styles: { font:'helvetica', fontSize: many ? 9 : 10, cellPadding: 6, halign: 'center', valign: 'middle', lineColor: [220,222,217], lineWidth: 0.8, textColor:[23,27,29] },
-    headStyles: { fillColor: [23,27,29], textColor: 255, fontStyle: 'bold', fontSize: many ? 7.5 : 8.5 },
+    styles: { font:'helvetica', fontSize: many ? 9 : 10, cellPadding: dense ? 3 : many ? 4 : 6, halign: 'center', valign: 'middle', lineColor: [220,222,217], lineWidth: 0.8, textColor:[23,27,29] },
+    headStyles: { fillColor: [23,27,29], textColor: 255, fontStyle: 'bold', fontSize: dense ? 6.5 : many ? 7.5 : 8.5 },
     footStyles: { fillColor: DARK, textColor: 255, fontStyle: 'bold', fontSize: 11 },
     alternateRowStyles: { fillColor: [244,245,240] },
-    columnStyles: { 0: { halign:'left', fontStyle:'bold', cellWidth: 62 }, 1: { cellWidth: 52 }, 2: { fontStyle:'bold', cellWidth: 58 }, [overCol]: { cellWidth: 80 } },
+    columnStyles: { 0: { halign:'left', fontStyle:'bold', cellWidth: dense ? 54 : 62 }, 1: { cellWidth: dense ? 46 : 52 }, 2: { fontStyle:'bold', cellWidth: dense ? 48 : 58 }, [overCol]: { cellWidth: dense ? 60 : 80 } },
     didParseCell: data => {
       const c = data.column.index;
       if (data.section === 'head' && c >= 3 && c < overCol) { const j = jobs[c-3]; data.cell.styles.fillColor = hexRgb(j.color); data.cell.styles.textColor = hexRgb(onColor(j.color)); }
@@ -316,9 +389,9 @@ function buildPdf(){
   // summary boxes
   const y = doc.lastAutoTable.finalY + 28;
   const boxes = [
-    { k:'Total des heures', v: fmtHM(t.min), c:[23,27,29], tc: YEL },
-    { k:`Heures supp. (+${s.overFrom} h)`, v: fmtHM(t.over), c: RED },
-    { k:'Total side jobs', v: String(Object.values(t.jobs).reduce((a,b)=>a+b,0)), c: BR },
+    { k:'Total de horas', v: fmtHM(t.min), c:[23,27,29], tc: YEL },
+    { k:`Horas extra (+${s.overFrom} h)`, v: fmtHM(t.over), c: RED },
+    { k:'Total de tareas extra', v: String(Object.values(t.jobs).reduce((a,b)=>a+b,0)), c: BR },
   ];
   const bw = (W - 80 - (boxes.length-1)*16) / boxes.length;
   boxes.forEach((b,i) => {
@@ -330,7 +403,7 @@ function buildPdf(){
   // footer
   doc.setFillColor(...YEL); doc.rect(0,H-6,W,6,'F');
   doc.setTextColor(90,98,102); doc.setFont('helvetica','normal'); doc.setFontSize(9);
-  doc.text(`${userName() ? userName() + ' — ' : ''}AZ Tech Mania`, 40, H-18); doc.text('Page 1', W-40, H-18, {align:'right'});
+  doc.text(`${userName() ? userName() + ' — ' : ''}AZ Tech Mania`, 40, H-18); doc.text('Página 1', W-40, H-18, {align:'right'});
   return doc;
 }
 
@@ -441,7 +514,7 @@ $('#pdfBtn').onclick = async () => {
     const doc = buildPdf();
     if ($('#pdfBtn').classList.contains('friday')) confetti();
     const safe = userName().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'');
-    const fname = `Heures_${safe ? safe + '_' : ''}semaine_${state.current}.pdf`;
+    const fname = `Horas_${safe ? safe + '_' : ''}semana_${state.current}.pdf`;
     const blob = doc.output('blob');
     previewFile = new File([blob], fname, { type: 'application/pdf' });
     if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
