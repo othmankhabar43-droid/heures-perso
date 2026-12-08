@@ -304,5 +304,5 @@
     return { rows, times: blocks.reduce((n, b) => n + b.times.length, 0) };
   }
 
-  return { parseSlip, findTimes, findDate, to24, fmt, findStamps };
+  return { parseSlip, findTimes, findDate, to24, fmt, findStamps, stampRows, resolveDate };
 });

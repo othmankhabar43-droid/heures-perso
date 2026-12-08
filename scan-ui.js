@@ -122,23 +122,9 @@ async function takePhoto(){
 }
 
 // ---------- OCR ----------
-// 1) APK : ML Kit (Google, sur l'appareil, hors ligne) sur la photo + sur une version « nettoyée » de la carte
-// 2) partout : Tesseract local (3 passes), puis la version nettoyée de la carte de pointeuse
-function mlkit(){ try { return (CAP && CAP.Plugins && CAP.Plugins.MlKitOcr) || (CAP && CAP.registerPlugin ? CAP.registerPlugin('MlKitOcr') : null); } catch(e){ return null; } }
-function jpegB64(src, maxSide){
-  const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight, k = Math.min(1, maxSide / Math.max(w0, h0));
-  const cv = document.createElement('canvas'); cv.width = Math.round(w0 * k); cv.height = Math.round(h0 * k);
-  const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(src, 0, 0, cv.width, cv.height);
-  return cv.toDataURL('image/jpeg', 0.92).split(',')[1];
-}
+// 1) partout (site + APK) : PaddleOCR PP-OCR local (onnxruntime-web, hors ligne) — lit les tampons matriciels de la carte
+// 2) repli : Tesseract local (3 passes), puis la version nettoyée de la carte de pointeuse
 function cleanCard(img){ try { return ScanCard.renderClean(ScanCard.stampRows(img, {}), 0.7); } catch(e){ console.warn('scan-card', e); return null; } }
-async function runMlKit(img){
-  const P = mlkit(); if (!P) return '';
-  let txt = '';
-  const srcs = [img]; const cl = cleanCard(img); if (cl) srcs.push(cl);
-  for (const src of srcs) { try { const r = await P.recognize({ base64: jpegB64(src, 2400) }); txt += '\n' + (r && r.text || ''); } catch(e){ console.warn('mlkit', e); } }
-  return txt;
-}
 async function handleBlob(blob){
   const my = ++token;
   setPhoto(blob); step('busy');
@@ -157,29 +143,43 @@ async function handleBlob(blob){
       parsed = (score(cand) > 0 || !parsed.cardUnreadable) ? cand : parsed; if (!parsed.rows.length && (alone.cardUnreadable || all.cardUnreadable)) parsed = { rows: [], cardUnreadable: true };
       return parsed.rows.length > 0; };
     let done = false;
-    if (mlkit()) { setP(.15, t('scan.recognizing')); done = tryText(await runMlKit(img)); if (my !== token) return; }
-    if (!done) {
-      setP(.1, t('scan.loadingEngine'));
-      onProgress = m => { if (my !== token) return;
-        if (/loading|initializ/.test(m.status)) setP(.1 + .25 * (m.progress || 0), t('scan.loadingEngine'));
-        else if (m.status === 'recognizing text') setP(.4 + .55 * (m.progress || 0), t('scan.recognizing')); };
-      const w = await getEngine();
-      if (my !== token) return;
-      setP(.4, t('scan.recognizing'));
-      for (const psm of ['3', '6', '11']) {
-        await w.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1', tessedit_char_whitelist: '' });
-        const { data } = await w.recognize(preprocess(img, 'gray'));
+    if (window.ScanPP) {
+      try {
+        setP(.08, t('scan.loadingEngine'));
+        const r = await ScanPP.read(img, (k, f) => { if (my !== token) return;
+          if (k === 'load') setP(.1, t('scan.loadingEngine')); else if (k === 'clean') setP(.3, t('scan.recognizing'));
+          else if (k === 'detect') setP(.4, t('scan.recognizing')); else if (k === 'rec') setP(.45 + .5 * (f || 0), t('scan.recognizing')); });
         if (my !== token) return;
-        if (tryText(data.text)) { done = true; break; }
-      }
-      if (!done) { // carte de pointeuse : image nettoyée (lignes effacées)
-        const cl = cleanCard(img);
-        if (cl) for (const psm of ['6', '11']) {
+        window.__lastPP = r;
+        const st = ScanPP.toStamps(r.stamps, opts.today);
+        if (st.length) { text += '\n' + st.map(s => s.raw).join('\n'); parsed = { rows: SlipParse.stampRows(st, opts), stamps: st.length }; done = parsed.rows.length > 0; }
+        if (!done) done = tryText(r.text);
+      } catch(e){ console.warn('ppocr', e); }
+    }
+    if (!done) {
+      try {
+        setP(.1, t('scan.loadingEngine'));
+        onProgress = m => { if (my !== token) return;
+          if (/loading|initializ/.test(m.status)) setP(.1 + .25 * (m.progress || 0), t('scan.loadingEngine'));
+          else if (m.status === 'recognizing text') setP(.4 + .55 * (m.progress || 0), t('scan.recognizing')); };
+        const w = await getEngine();
+        if (my !== token) return;
+        setP(.4, t('scan.recognizing'));
+        for (const psm of ['3', '6', '11']) {
           await w.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1', tessedit_char_whitelist: '' });
-          const { data } = await w.recognize(cl); if (my !== token) return;
+          const { data } = await w.recognize(preprocess(img, 'gray'));
+          if (my !== token) return;
           if (tryText(data.text)) { done = true; break; }
         }
-      }
+        if (!done) { // carte de pointeuse : image nettoyée (lignes effacées)
+          const cl = cleanCard(img);
+          if (cl) for (const psm of ['6', '11']) {
+            await w.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1', tessedit_char_whitelist: '' });
+            const { data } = await w.recognize(cl); if (my !== token) return;
+            if (tryText(data.text)) { done = true; break; }
+          }
+        }
+      } catch(e){ console.warn('tesseract', e); }
     }
     window.__lastScanText = text;
     if (my !== token) return;
@@ -207,7 +207,7 @@ function showRows(found){
     if (day === null && !r.weekend && i === 0 && targetDay !== null) day = targetDay;
     if (other) { /* date d'une autre semaine : affichée, mais décochée */ }
     if (day !== null && !other) { if (used.has(day)) day = null; else used.add(day); }
-    return { day, start: r.start, end: r.end, on: day !== null && !other && !r.weekend, weekend: r.weekend, otherWeek: other, detected: r.day !== null,
+    return { day, start: r.start, end: r.end, on: day !== null && !other && !r.weekend && !r.lowConf, weekend: r.weekend, otherWeek: other, detected: r.day !== null,
       date: r.date || null, raw: r.raw || '', missingOut: !!r.missingOut, lowConf: !!r.lowConf };
   });
   drawRows(); step('result');
