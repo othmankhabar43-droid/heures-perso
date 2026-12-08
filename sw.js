@@ -1,5 +1,5 @@
-const CACHE = 'heures-perso-v5';
-const FILES = ['./','index.html','styles.css','app.js','i18n.js','scan-parse.js','scan-ui.js','faq.js','manifest.json',
+const CACHE = 'heures-perso-v6';
+const FILES = ['./','index.html','styles.css','app.js','i18n.js','scan-parse.js','scan-card.js','scan-ui.js','faq.js','manifest.json',
   'vendor/jspdf.umd.min.js','vendor/jspdf.plugin.autotable.min.js','vendor/pdf.min.js','vendor/pdf.worker.min.js',
   'icons/apple-touch-icon.png','assets/logo.png','assets/logo-160.png','fonts/PlusJakartaSans-latin.woff2','icons/icon-192.png','icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });

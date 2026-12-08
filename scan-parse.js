@@ -108,7 +108,90 @@
   const OUT_RE = /\b(out|sortie|depart|fin|end|until|salida|clock\s*out|punch\s*out|time\s*out|a|to|au|al|hasta)\b/i;
   const SEP_RE = /^\s*(?:to|a|à|au|al|until|thru|through|jusqu['’]?\s?a|hasta|-|–|—|→|->|>|~|\/)\s*$/i;
 
+
+  // ---------- tampons de pointeuse : « NOV30 8:27AM » (matriciels, souvent mal lus) ----------
+  const MON3 = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+  const MON_FUZZ = { JAN:0, JANV:0, FEB:1, FEV:1, FEVR:1, MAR:2, MARS:2, APR:3, AVR:3, AVRIL:3, MAY:4, MAI:4, JUN:5, JUIN:5, JUL:6, JUIL:6, AUG:7, AOU:7, AOUT:7, SEP:8, SEPT:8, OCT:9, NOV:10, DEC:11, ENE:0, ABR:3, AGO:7, DIC:11 };
+  const LET = { '0':'O','1':'I','5':'S','8':'B','2':'Z','4':'A','6':'G' };           // chiffres lus à la place de lettres
+  const NUM = { O:'0', Q:'0', D:'0', I:'1', L:'1', '|':'1', S:'5', B:'8', Z:'2', G:'6' }; // lettres lues à la place de chiffres
+  const lev = (a, b) => { const m = a.length, n = b.length, d = []; for (let i = 0; i <= m; i++) { d[i] = [i]; } for (let j = 1; j <= n; j++) d[0][j] = j;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1)); return d[m][n]; };
+  function matchMonth(tok) {
+    const t = tok.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const fixed = t.split('').map(c => LET[c] || c).join('');
+    if (MON_FUZZ[fixed] !== undefined) return { m: MON_FUZZ[fixed], fuzzy: fixed !== t };
+    let best = null, bd = 9, tie = false;
+    Object.keys(MON_FUZZ).forEach(k => { if (k.length < 3 || Math.abs(k.length - fixed.length) > 1) return; const d = lev(k, fixed); if (d < bd) { bd = d; best = MON_FUZZ[k]; tie = false; } else if (d === bd && MON_FUZZ[k] !== best) tie = true; });
+    return (best !== null && bd <= 1 && !tie) ? { m: best, fuzzy: true } : null;
+  }
+  const numFix = s => { let fz = false; const o = s.toUpperCase().split('').map(c => { if (/\d/.test(c)) return c; if (NUM[c]) { fz = true; return NUM[c]; } return null; }); return o.includes(null) ? null : { v: o.join(''), fuzzy: fz }; };
+  function resolveDate(mon, day, today) {
+    const y = today.getFullYear(); let best = null, bd = 1e9;
+    [y - 1, y, y + 1].forEach(yy => { const d = new Date(yy, mon, day); if (d.getMonth() !== mon) return; const diff = Math.abs(d - today); if (diff < bd) { bd = diff; best = d; } });
+    return best;
+  }
+  // texte -> tampons valides : on cherche l'heure « H:MMAM », puis la date juste avant
+  function findStamps(text, today) {
+    const out = [], seen = new Set();
+    const lines = String(text || '').replace(/\r/g, '').toUpperCase().split('\n');
+    const blobs = lines.concat([lines.join(' ')]);   // lecteurs qui coupent date / heure sur 2 lignes
+    const DG = '[0-9OQDILSBZG|]';
+    const RE_T = new RegExp('(' + DG + '{1,2})\\s?([:;.,·\'!]?)\\s?(' + DG + '{2})\\s?([APRFH])\\s?([MNHW])(?![A-Z])', 'g');
+    blobs.forEach(blob => {
+      RE_T.lastIndex = 0; let m;
+      while ((m = RE_T.exec(blob))) {
+        const hF = numFix(m[1]), nF = numFix(m[3]); if (!hF || !nF) continue;
+        const hour = +hF.v, min = +nF.v; if (hour < 1 || hour > 12 || min > 59) continue;
+        // un seul chiffre d'heure collé à la date (« NOV308:27AM ») : l'heure a 1 chiffre si le jour a 2 chiffres, on teste les deux
+        let pre = blob.slice(Math.max(0, m.index - 14), m.index).replace(/\s+$/, '');
+        let found = null;
+        const tryDate = (pr, hh) => {
+          for (const dl of [2, 1]) {
+            if (pr.length < dl + 3) continue;
+            const dTok = pr.slice(pr.length - dl), rest = pr.slice(0, pr.length - dl).replace(/[\s.,\-]+$/, '');
+            const dF = numFix(dTok); if (!dF || !/\d/.test(dTok)) continue; const day = +dF.v; if (day < 1 || day > 31) continue;
+            for (const ml of [3, 4]) { if (rest.length < ml) continue; const mt = matchMonth(rest.slice(rest.length - ml)); if (mt) return { mon: mt.m, day, fuzzy: mt.fuzzy || dF.fuzzy, hh }; }
+          }
+          return null;
+        };
+        found = tryDate(pre, hF);
+        let H = hour, hFz = hF.fuzzy;
+        if (!found && m[1].length === 2 && !m[2]) { // « DEC48:27AM » : le 1er chiffre appartient peut-être au jour
+          const alt = tryDate(pre + m[1][0], null); if (alt && +numFix(m[1][1]).v >= 1) { found = alt; H = +numFix(m[1][1]).v; }
+        }
+        if (!found) continue;
+        const ap = /[AR]/.test(m[4]) ? 'am' : 'pm';
+        const date = resolveDate(found.mon, found.day, today); if (!date) continue;
+        const key = date.getTime() + '|' + H + ':' + min + ap; if (seen.has(key)) continue; seen.add(key);
+        const fuzzy = found.fuzzy || hFz || nF.fuzzy || !/^[AP]$/.test(m[4]) || m[5] !== 'M' || !m[2] || m[2] !== ':';
+        const raw = MON3[found.mon] + found.day + ' ' + H + ':' + pad(min) + (ap === 'am' ? 'AM' : 'PM');
+        out.push({ date, min: to24({ h: H, m: min, ap }, null), raw, fuzzy, rawText: (pre.slice(-6) + ' ' + m[0]).trim() });
+      }
+    });
+    return out;
+  }
+  function stampRows(stamps, opts) {
+    const byDay = {};
+    stamps.forEach(s => { const k = s.date.getTime(); (byDay[k] = byDay[k] || { date: s.date, items: [] }).items.push(s); });
+    const weekMon = opts.weekMonday || null;
+    return Object.values(byDay).sort((a, b) => a.date - b.date).map(g => {
+      const it = g.items.slice().sort((a, b) => a.min - b.min);
+      const wd = (g.date.getDay() + 6) % 7;
+      const start = it[0], end = it.length > 1 ? it[it.length - 1] : null;
+      const row = { day: wd, date: g.date, start: fmt(start.min), end: end ? fmt(end.min) : '', weekend: wd > 4, otherWeek: false,
+        raw: it.map(i => i.raw).join(' → '), missingOut: !end, lowConf: it.some(i => i.fuzzy) || it.length === 3 || it.length > 4 || (it.length > 1 && it.length % 2 === 1), stamp: true };
+      if (weekMon) { const diff = Math.round((new Date(g.date.getFullYear(), g.date.getMonth(), g.date.getDate()) - new Date(weekMon.getFullYear(), weekMon.getMonth(), weekMon.getDate())) / 864e5); row.otherWeek = diff < 0 || diff > 6; }
+      return row;
+    });
+  }
+
   function parseSlip(text, opts) {
+    const st0 = findStamps(text, (opts && opts.today) || new Date());
+    // carte de pointeuse reconnue (lignes « MOIS+JOUR heure ») mais tampons illisibles : mieux vaut ne rien proposer que des heures fausses
+    const cardish = new Set(String(text || '').toUpperCase().split('\n').map(l => l.trim()).filter(l => {
+      const m = /^\W*([A-Z0-9]{3,4})\W?[0-9OSIGZ&!|]{0,2}\s*[0-9OSIGZ&!|]{1,2}\s?[:;.,]/.exec(l); if (!m) return false;
+      const mm = matchMonth(m[1]); const f = m[1].split('').map(c => LET[c] || c)[0]; return !!mm && MON3[mm.m][0] === f; })).size;
+    if (cardish >= 3 && st0.length < cardish * 0.8) return { rows: [], times: 0, cardUnreadable: true };
     opts = opts || {};
     const now = opts.today || new Date();
     const refYear = now.getFullYear();
@@ -198,6 +281,7 @@
     }
 
     let rows = [];
+    if (st0.length >= 2 || (st0.length === 1 && !blocks.length)) return { rows: stampRows(st0, opts), times: st0.length, stamps: st0.length };
     // sans marqueur et plusieurs plages sur des lignes différentes : une rangée par plage
     if (!seenMarker && blocks.length === 1 && blocks[0].ranges.length > 1) {
       rows = blocks[0].ranges.map(r => { const [s, e] = pairMinutes(...r); return { day: null, date: null, start: fmt(s), end: fmt(e) }; });
@@ -220,5 +304,5 @@
     return { rows, times: blocks.reduce((n, b) => n + b.times.length, 0) };
   }
 
-  return { parseSlip, findTimes, findDate, to24, fmt };
+  return { parseSlip, findTimes, findDate, to24, fmt, findStamps };
 });

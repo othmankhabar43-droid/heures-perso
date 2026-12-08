@@ -55,6 +55,8 @@ add({
   'scan.day':'Jour','scan.weekend':'Fin de semaine — pas dans l’app','scan.otherWeek':'Date hors de la semaine affichée','scan.replace':'Remplace {0}–{1}','scan.noDay':'— Choisir —',
   'scan.error':'La lecture a échoué. Réessaie ou entre tes heures à la main.','scan.filled':'Heures ajoutées ✅','scan.pickDays':'Plusieurs jours trouvés : coche ceux que tu veux remplir.',
   'scan.photo':'Photo','scan.nothingChecked':'Coche au moins une ligne avec un jour.','scan.perm':'Caméra non autorisée. Autorise-la dans les réglages, ou touche « Ajouter une photo ».',
+  'scan.main':'📷 Scanner ma fiche de la semaine','scan.mainSub':'Une photo = tous les jours remplis d’un coup','scan.raw':'Lu sur la carte','scan.missingOut':'⚠️ Sortie manquante — complète l’heure de fin','scan.lowConf':'Lecture incertaine — vérifie avec ta carte','scan.weekIs':'Semaine du {0} au {1}','scan.weekSwitch':'L’app ira à cette semaine en touchant « Utiliser ».','scan.otherWeekRow':'Date hors de cette semaine — décochée','scan.odd':'Nombre de tampons impair — vérifie',
+  'scan.noneCard':'J’ai reconnu une carte de pointeuse, mais je n’arrive pas à lire les tampons avec certitude. Je préfère ne rien remplir plutôt que d’inscrire de fausses heures : entre-les à la main (ou réessaie avec une photo bien droite, sans reflet).',
   'scan.hint':'Photo droite, texte bien lisible. Écriture à la main non supportée.',
   /* faq */
   'faq.title':'Questions','faq.sub':'Réponses rapides','faq.ph':'Écris ta question…','faq.send':'Envoyer','faq.hello':'Salut ! Touche une question ou écris la tienne. 👇',
@@ -117,6 +119,8 @@ add({
   'scan.day':'Día','scan.weekend':'Fin de semana — no está en la app','scan.otherWeek':'Fecha fuera de la semana mostrada','scan.replace':'Reemplaza {0}–{1}','scan.noDay':'— Elegir —',
   'scan.error':'La lectura falló. Reintenta o escribe tus horas a mano.','scan.filled':'Horas agregadas ✅','scan.pickDays':'Se encontraron varios días: marca los que quieras llenar.',
   'scan.photo':'Foto','scan.nothingChecked':'Marca al menos una línea con un día.','scan.perm':'Cámara no autorizada. Actívala en los ajustes, o toca « Subir una foto ».',
+  'scan.main':'📷 Escanear mi tarjeta de la semana','scan.mainSub':'Una foto = todos los días rellenados de una vez','scan.raw':'Leído en la tarjeta','scan.missingOut':'⚠️ Salida faltante — completa la hora de fin','scan.lowConf':'Lectura incierta — verifica con tu tarjeta','scan.weekIs':'Semana del {0} al {1}','scan.weekSwitch':'La app irá a esa semana al tocar « Usar ».','scan.otherWeekRow':'Fecha fuera de esta semana — sin marcar','scan.odd':'Número impar de marcas — verifica',
+  'scan.noneCard':'Reconocí una tarjeta de reloj, pero no logro leer las marcas con seguridad. Prefiero no rellenar nada antes que poner horas falsas: escríbelas a mano (o reintenta con una foto recta, sin reflejos).',
   'scan.hint':'Foto derecha, texto bien legible. La letra a mano no es compatible.',
   'faq.title':'Preguntas','faq.sub':'Respuestas rápidas','faq.ph':'Escribe tu pregunta…','faq.send':'Enviar','faq.hello':'¡Hola! Toca una pregunta o escribe la tuya. 👇',
   'faq.chip.weather':'🌤️ ¿Qué tiempo hace hoy?','faq.chip.wind':'💨 ¿Y el viento?','faq.chip.scan':'📷 ¿Cómo escanear una hoja?','faq.chip.over':'⏱ ¿Cómo funcionan las horas extra?','faq.chip.pdf':'📄 ¿Cómo hacer el PDF?','faq.chip.safety':'🦺 Consejos de seguridad',

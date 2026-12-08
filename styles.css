@@ -210,6 +210,20 @@ body.pdf-open{overflow:hidden}
 .brand{gap:8px}
 
 /* ===== scanner (optionnel) ===== */
+.scanmain{margin:0 0 12px}
+.scan-main{width:100%;display:flex;flex-direction:column;align-items:center;gap:2px;padding:13px 14px;border-radius:18px;border:1.5px dashed color-mix(in srgb,var(--brand) 65%,transparent);
+  background:linear-gradient(135deg,rgba(0,126,110,.14),rgba(244,218,0,.12));color:var(--brand);font:inherit;cursor:pointer;transition:transform .12s}
+.scan-main b{font-size:16px}.scan-main small{font-size:12px;opacity:.85;font-weight:600}
+.scan-main:active{transform:scale(.97)}
+@media (prefers-color-scheme: dark){.scan-main{color:var(--brand2)}}
+.ss-weekbar{background:var(--chip);border-radius:12px;padding:8px 10px;margin:0 0 10px;font-size:13px;font-weight:700}
+.ss-weekbar small{display:block;font-weight:600;color:var(--muted)}
+.ss-raw{grid-column:1 / -1;margin:0;font:12px/1.3 ui-monospace,Menlo,monospace;color:var(--muted)}
+.ss-row.low{border-color:#f59e0b!important;background:linear-gradient(135deg,rgba(245,158,11,.18),rgba(245,158,11,.06))!important}
+.ss-row .warn{grid-column:1 / -1;margin:0;font-size:12px;font-weight:700;color:#b45309}
+@media (prefers-color-scheme: dark){.ss-row .warn{color:#fbbf24}}
+.ss-row.low .ss-e.empty,.ss-e.empty{outline:2px solid #f59e0b;border-radius:8px}
+
 .scanrow{display:flex;justify-content:flex-end;margin:-2px 0 8px}
 .scan-pill{border:1.5px dashed color-mix(in srgb,var(--brand) 60%,transparent);background:rgba(0,126,110,.08);color:var(--brand);font-weight:700;font-size:13px;
   height:34px;padding:0 14px;border-radius:99px;transition:transform .35s cubic-bezier(.3,1.7,.5,1),background .2s;touch-action:manipulation}

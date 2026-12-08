@@ -122,6 +122,23 @@ async function takePhoto(){
 }
 
 // ---------- OCR ----------
+// 1) APK : ML Kit (Google, sur l'appareil, hors ligne) sur la photo + sur une version « nettoyée » de la carte
+// 2) partout : Tesseract local (3 passes), puis la version nettoyée de la carte de pointeuse
+function mlkit(){ try { return (CAP && CAP.Plugins && CAP.Plugins.MlKitOcr) || (CAP && CAP.registerPlugin ? CAP.registerPlugin('MlKitOcr') : null); } catch(e){ return null; } }
+function jpegB64(src, maxSide){
+  const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight, k = Math.min(1, maxSide / Math.max(w0, h0));
+  const cv = document.createElement('canvas'); cv.width = Math.round(w0 * k); cv.height = Math.round(h0 * k);
+  const c = cv.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(src, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.92).split(',')[1];
+}
+function cleanCard(img){ try { return ScanCard.renderClean(ScanCard.stampRows(img, {}), 0.7); } catch(e){ console.warn('scan-card', e); return null; } }
+async function runMlKit(img){
+  const P = mlkit(); if (!P) return '';
+  let txt = '';
+  const srcs = [img]; const cl = cleanCard(img); if (cl) srcs.push(cl);
+  for (const src of srcs) { try { const r = await P.recognize({ base64: jpegB64(src, 2400) }); txt += '\n' + (r && r.text || ''); } catch(e){ console.warn('mlkit', e); } }
+  return txt;
+}
 async function handleBlob(blob){
   const my = ++token;
   setPhoto(blob); step('busy');
@@ -131,26 +148,43 @@ async function handleBlob(blob){
   try {
     const img = await toBitmap(blob);
     if (my !== token) return;
-    setP(.1, t('scan.loadingEngine'));
-    onProgress = m => { if (my !== token) return;
-      if (/loading|initializ/.test(m.status)) setP(.1 + .25 * (m.progress || 0), t('scan.loadingEngine'));
-      else if (m.status === 'recognizing text') setP(.4 + .55 * (m.progress || 0), t('scan.recognizing')); };
-    const w = await getEngine();
-    if (my !== token) return;
-    setP(.4, t('scan.recognizing'));
     const opts = { weekMonday: parseIso(state.current), today: new Date() };
     let text = '', parsed = { rows: [] };
-    for (const pass of [{ psm: '3', mode: 'gray' }, { psm: '6', mode: 'gray' }, { psm: '11', mode: 'gray' }]) {
-      await w.setParameters({ tessedit_pageseg_mode: pass.psm, preserve_interword_spaces: '1' });
-      const { data } = await w.recognize(preprocess(img, pass.mode));
+    const score = r => (r.stamps || r.times || 0) + r.rows.length * 0.01;
+    const tryText = tx => { // chaque lecture est analysée seule, puis toutes ensemble : on garde la meilleure
+      text += '\n' + tx; const alone = SlipParse.parseSlip(tx, opts), all = SlipParse.parseSlip(text, opts);
+      const cand = [alone, all, parsed].sort((a, b) => score(b) - score(a))[0];
+      parsed = (score(cand) > 0 || !parsed.cardUnreadable) ? cand : parsed; if (!parsed.rows.length && (alone.cardUnreadable || all.cardUnreadable)) parsed = { rows: [], cardUnreadable: true };
+      return parsed.rows.length > 0; };
+    let done = false;
+    if (mlkit()) { setP(.15, t('scan.recognizing')); done = tryText(await runMlKit(img)); if (my !== token) return; }
+    if (!done) {
+      setP(.1, t('scan.loadingEngine'));
+      onProgress = m => { if (my !== token) return;
+        if (/loading|initializ/.test(m.status)) setP(.1 + .25 * (m.progress || 0), t('scan.loadingEngine'));
+        else if (m.status === 'recognizing text') setP(.4 + .55 * (m.progress || 0), t('scan.recognizing')); };
+      const w = await getEngine();
       if (my !== token) return;
-      text = data.text; parsed = SlipParse.parseSlip(text, opts);
-      if (parsed.rows.length) break;
+      setP(.4, t('scan.recognizing'));
+      for (const psm of ['3', '6', '11']) {
+        await w.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1', tessedit_char_whitelist: '' });
+        const { data } = await w.recognize(preprocess(img, 'gray'));
+        if (my !== token) return;
+        if (tryText(data.text)) { done = true; break; }
+      }
+      if (!done) { // carte de pointeuse : image nettoyée (lignes effacées)
+        const cl = cleanCard(img);
+        if (cl) for (const psm of ['6', '11']) {
+          await w.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: '1', tessedit_char_whitelist: '' });
+          const { data } = await w.recognize(cl); if (my !== token) return;
+          if (tryText(data.text)) { done = true; break; }
+        }
+      }
     }
     window.__lastScanText = text;
     if (my !== token) return;
     setP(1, '');
-    if (!parsed.rows.length) { step('none'); return; }
+    if (!parsed.rows.length) { sheet.querySelector('[data-step=none] .ss-sub2').textContent = t(parsed.cardUnreadable ? 'scan.noneCard' : 'scan.noneSub'); step('none'); return; }
     showRows(parsed.rows);
   } catch(e){
     console.error(e); if (my !== token) return;
@@ -159,47 +193,64 @@ async function handleBlob(blob){
 }
 
 // ---------- confirmation ----------
-let rows = [];
+let rows = [], targetMon = null;
 function showRows(found){
+  // semaine visée : celle où tombent le plus de dates lues (sinon la semaine affichée)
+  const cnt = {}; found.forEach(r => { if (r.date) { const k = iso(mondayOf(r.date)); cnt[k] = (cnt[k] || 0) + 1; } });
+  let best = state.current, bn = cnt[state.current] || 0; Object.keys(cnt).forEach(k => { if (cnt[k] > bn) { best = k; bn = cnt[k]; } });
+  targetMon = parseIso(best);
   const used = new Set();
   rows = found.map((r, i) => {
     let day = r.day !== null && r.day <= 4 ? r.day : null;
-    if (day === null && !r.weekend && i === 0) day = targetDay;
-    if (day !== null && used.has(day)) day = null; if (day !== null) used.add(day);
-    return { day, start: r.start, end: r.end, on: day !== null && !r.otherWeekOnly, weekend: r.weekend, otherWeek: r.otherWeek, detected: r.day !== null };
+    let other = false;
+    if (r.date) other = iso(mondayOf(r.date)) !== best;
+    if (day === null && !r.weekend && i === 0 && targetDay !== null) day = targetDay;
+    if (other) { /* date d'une autre semaine : affichée, mais décochée */ }
+    if (day !== null && !other) { if (used.has(day)) day = null; else used.add(day); }
+    return { day, start: r.start, end: r.end, on: day !== null && !other && !r.weekend, weekend: r.weekend, otherWeek: other, detected: r.day !== null,
+      date: r.date || null, raw: r.raw || '', missingOut: !!r.missingOut, lowConf: !!r.lowConf };
   });
   drawRows(); step('result');
 }
 function drawRows(){
-  const wk = week(), box = $s('.ss-rows');
-  box.innerHTML = rows.map((r, i) => {
-    const cur = r.day !== null ? wk.days[r.day] : null;
+  const wk = (state.weeks && state.weeks[iso(targetMon)]) || null, box = $s('.ss-rows');
+  const dated = rows.some(r => r.date);
+  const bar = dated ? `<div class="ss-weekbar">${esc2(t('scan.weekIs', fmtShort(targetMon), fmtShort(addDays(targetMon, 4))))}${iso(targetMon) !== state.current ? `<small>${esc2(t('scan.weekSwitch'))}</small>` : ''}</div>` : '';
+  box.innerHTML = bar + rows.map((r, i) => {
+    const cur = (r.day !== null && wk) ? wk.days[r.day] : null;
     const hrs = spanMin(r.start, r.end);
     const notes = [];
     if (r.weekend) notes.push(t('scan.weekend'));
-    if (r.otherWeek) notes.push(t('scan.otherWeek'));
+    if (r.otherWeek) notes.push(t('scan.otherWeekRow'));
     if (cur && (cur.start || cur.end)) notes.push(t('scan.replace', cur.start || '–', cur.end || '–'));
-    if (r.start && !r.end) notes.push(t('scan.noEnd'));
-    return `<div class="ss-row${r.on ? ' on' : ''}" style="--i:${i}" data-i="${i}">
+    const warn = [];
+    if (r.missingOut || (r.start && !r.end)) warn.push(t('scan.missingOut'));
+    if (r.lowConf) warn.push(t('scan.lowConf'));
+    const low = r.lowConf || r.missingOut;
+    const dl = r.date ? fmtShort(r.date) + ' · ' : '';
+    return `<div class="ss-row${r.on ? ' on' : ''}${low ? ' low' : ''}" style="--i:${i}" data-i="${i}">
       <label class="ss-chk"><input type="checkbox" ${r.on ? 'checked' : ''}><span></span></label>
       <select class="ss-day" aria-label="${esc2(t('scan.day'))}"><option value="">${esc2(t('scan.noDay'))}</option>${DAYS_L[LANG].map((n, d) => `<option value="${d}"${r.day === d ? ' selected' : ''}>${esc2(n)}</option>`).join('')}</select>
       <div class="ss-times"><label><small>${esc2(t('scan.start'))}</small><input type="time" class="ss-s" value="${r.start || ''}"></label>
-        <label><small>${esc2(t('scan.end'))}</small><input type="time" class="ss-e" value="${r.end || ''}"></label>
+        <label><small>${esc2(t('scan.end'))}</small><input type="time" class="ss-e${r.end ? '' : ' empty'}" value="${r.end || ''}"></label>
         <b class="ss-hrs">${hrs !== null ? fmtHM(hrs) : '—'}</b></div>
+      ${r.raw ? `<p class="ss-raw">🔎 ${esc2(dl + t('scan.raw'))} : ${esc2(r.raw)}</p>` : ''}
+      ${warn.map(w => `<p class="warn">${esc2(w)}</p>`).join('')}
       ${notes.length ? `<p class="ss-note">${notes.map(esc2).join(' · ')}</p>` : ''}</div>`;
   }).join('');
   box.querySelectorAll('.ss-row').forEach(el => {
     const r = rows[+el.dataset.i];
     const upd = () => { const h = spanMin(r.start, r.end); el.querySelector('.ss-hrs').textContent = h !== null ? fmtHM(h) : '—'; bump(el.querySelector('.ss-hrs'), 1.15); };
     el.querySelector('.ss-chk input').onchange = e => { r.on = e.target.checked; el.classList.toggle('on', r.on); };
-    el.querySelector('.ss-day').onchange = e => { r.day = e.target.value === '' ? null : +e.target.value; if (r.day !== null) { r.on = true; r.weekend = false; } drawRows(); };
+    el.querySelector('.ss-day').onchange = e => { r.day = e.target.value === '' ? null : +e.target.value; if (r.day !== null) { r.on = true; r.weekend = false; r.otherWeek = false; } drawRows(); };
     el.querySelector('.ss-s').oninput = e => { r.start = e.target.value; upd(); };
-    el.querySelector('.ss-e').oninput = e => { r.end = e.target.value; upd(); };
+    el.querySelector('.ss-e').oninput = e => { r.end = e.target.value; e.target.classList.toggle('empty', !r.end); upd(); };
   });
 }
 function useRows(){
   const sel = rows.filter(r => r.on && r.day !== null && r.start);
   if (!sel.length) { toast(t('scan.nothingChecked')); return; }
+  if (targetMon && iso(targetMon) !== state.current) state.current = iso(targetMon);   // va à la semaine de la carte
   const wk = week();
   sel.forEach(r => {
     const d = wk.days[r.day]; d.start = r.start; if (r.end) d.end = r.end;
@@ -212,5 +263,6 @@ function useRows(){
   toast(t('scan.filled'));
 }
 
+const mainBtn = document.getElementById('scanWeek'); if (mainBtn) mainBtn.onclick = () => open(null);
 window.Scan = { open, close, relabel(){ if (sheet) { label(); if (sheet.dataset.state === 'result') drawRows(); } } };
 })();
