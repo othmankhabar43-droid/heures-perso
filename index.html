@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>AZ Tech Mania — Mes heures</title>
+<title data-i18n="app.title">AZ Tech Mania — Mes heures</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -23,30 +23,32 @@
   <div class="brand">
     <img src="assets/logo-160.png" alt="AZ Tech" width="44" height="44" class="logo">
     <div class="grow"><h1>AZ Tech <span class="y">Mania</span></h1><p class="sub" id="userName"></p></div>
-    <button class="icon-btn" id="settingsBtn" aria-label="Réglages">⚙️</button>
+    <button class="icon-btn" id="faqBtn" data-i18n-aria="aria.faq" aria-label="Questions / FAQ">💬</button>
+    <button class="icon-btn lang-btn" id="langBtn" data-i18n-aria="aria.lang" aria-label="Changer la langue">ES</button>
+    <button class="icon-btn" id="settingsBtn" data-i18n-aria="aria.settings" aria-label="Réglages">⚙️</button>
   </div>
   <div class="weeknav">
-    <button class="icon-btn" id="prevWeek" aria-label="Semaine précédente">‹</button>
+    <button class="icon-btn" id="prevWeek" data-i18n-aria="aria.prev" aria-label="Semaine précédente">‹</button>
     <label class="weeklabel">
       <span id="weekRange">—</span>
-      <input type="date" id="weekPicker" aria-label="Choisir la semaine">
+      <input type="date" id="weekPicker" data-i18n-aria="aria.week" aria-label="Choisir la semaine">
     </label>
-    <button class="icon-btn" id="nextWeek" aria-label="Semaine suivante">›</button>
+    <button class="icon-btn" id="nextWeek" data-i18n-aria="aria.next" aria-label="Semaine suivante">›</button>
   </div>
 </header>
 
 <section class="card settings" id="settings" hidden>
-  <h2>Réglages</h2>
-  <label class="field"><span>Ton nom (affiché sur le PDF)</span>
-    <input type="text" id="setName" placeholder="Ton nom" autocomplete="name" maxlength="60"></label>
-  <label class="field"><span><span class="dot" style="background:var(--red)"></span>Heures supp. après (h)</span>
+  <h2 data-i18n="set.title">Réglages</h2>
+  <label class="field"><span data-i18n="set.name">Ton nom (affiché sur le PDF)</span>
+    <input type="text" id="setName" data-i18n-ph="set.namePh" placeholder="Ton nom" autocomplete="name" maxlength="60"></label>
+  <label class="field"><span><span class="dot" style="background:var(--red)"></span><span data-i18n="set.over">Heures supp. après (h)</span></span>
     <input type="number" inputmode="decimal" id="setOver" min="0" step="0.5"></label>
-  <p class="note">Heures supp. = heures au-delà de ce seuil, affichées en rouge.</p>
-  <h3>Tâches (side jobs)</h3>
+  <p class="note" data-i18n="set.overNote">Heures supp. = heures au-delà de ce seuil, affichées en rouge.</p>
+  <h3 data-i18n="set.jobs">Tâches (side jobs)</h3>
   <div id="jobEditor"></div>
-  <button class="btn" id="addJob">＋ Ajouter une tâche</button>
-  <button class="btn ghost" id="resetJobs">Remettre la liste par défaut</button>
-  <div class="row2 mt"><button class="btn" id="setCancel">Annuler</button><button class="btn primary small" id="setSave">Enregistrer</button></div>
+  <button class="btn" id="addJob" data-i18n="set.addJob">＋ Ajouter une tâche</button>
+  <button class="btn ghost" id="resetJobs" data-i18n="set.resetJobs">Remettre la liste par défaut</button>
+  <div class="row2 mt"><button class="btn" id="setCancel" data-i18n="btn.cancel">Annuler</button><button class="btn primary small" id="setSave" data-i18n="btn.save">Enregistrer</button></div>
 </section>
 
 <main id="days"></main>
@@ -56,10 +58,10 @@
 <section class="actions">
   <button class="btn primary" id="pdfBtn">📄 Générer le PDF</button>
   <div class="row2">
-    <button class="btn" id="newWeekBtn">➕ Nouvelle semaine</button>
-    <button class="btn danger" id="resetBtn">↺ Réinitialiser</button>
+    <button class="btn" id="newWeekBtn" data-i18n="week.new">➕ Nouvelle semaine</button>
+    <button class="btn danger" id="resetBtn" data-i18n="week.reset">↺ Réinitialiser</button>
   </div>
-  <p class="note">Les données restent sur ce téléphone (dans Safari / l’app ajoutée à l’écran d’accueil).</p>
+  <p class="note" id="noteData" data-i18n="note.data">Les données restent sur ce téléphone (dans Safari / l’app ajoutée à l’écran d’accueil).</p>
 </section>
 
 <label id="hapt" aria-hidden="true" style="position:fixed;left:-99px;top:-99px;opacity:0;pointer-events:none"><input type="checkbox" switch tabindex="-1"></label>
@@ -68,22 +70,26 @@
 
 <div class="pdf-preview" id="pdfPreview" hidden role="dialog" aria-modal="true" aria-labelledby="pdfPreviewTitle">
   <div class="pdf-bar top">
-    <h2 id="pdfPreviewTitle">Aperçu du PDF</h2>
-    <button type="button" class="btn" id="pdfClose">Fermer</button>
+    <h2 id="pdfPreviewTitle" data-i18n="pdf.title">Aperçu du PDF</h2>
+    <button type="button" class="btn" id="pdfClose" data-i18n="btn.close">Fermer</button>
   </div>
   <div class="pdf-scroller" id="pdfScroller">
     <p class="pdf-status" id="pdfStatus">Préparation de l’aperçu…</p>
     <div class="pdf-pages" id="pdfPages"></div>
   </div>
   <div class="pdf-bar bottom">
-    <button type="button" class="btn primary small" id="pdfShare">Partager</button>
-    <button type="button" class="btn" id="pdfDownload">Télécharger</button>
+    <button type="button" class="btn primary small" id="pdfShare" data-i18n="btn.share">Partager</button>
+    <button type="button" class="btn" id="pdfDownload" data-i18n="btn.download">Télécharger</button>
   </div>
 </div>
 
 <script src="vendor/jspdf.umd.min.js"></script>
 <script src="vendor/jspdf.plugin.autotable.min.js"></script>
 <script src="vendor/pdf.min.js"></script>
+<script src="i18n.js"></script>
+<script src="scan-parse.js"></script>
 <script src="app.js"></script>
+<script src="scan-ui.js"></script>
+<script src="faq.js"></script>
 </body>
 </html>

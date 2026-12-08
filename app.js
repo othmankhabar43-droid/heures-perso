@@ -1,5 +1,7 @@
 'use strict';
-const KEY = 'heures-perso-v1';
+// Capacitor (APK Android) ? : même clé de données que l'ancien APK ('heures-app-v1'); le site garde 'heures-perso-v1'
+const CAP = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor : null;
+const KEY = CAP ? 'heures-app-v1' : 'heures-perso-v1';
 const DAYS = ['Lundi','Mardi','Mercredi','Jeudi','Vendredi'];
 const DEFAULT_JOBS = [
   {id:'lona', label:'Lona', color:'#007e6e'},
@@ -14,7 +16,7 @@ const DEFAULT_JOBS = [
 ];
 const PALETTE = ['#0891b2','#65a30d','#9333ea','#e11d48','#0d9488','#ca8a04','#4f46e5','#c2410c'];
 const DEFAULT_SETTINGS = { name: '', overFrom: 24 };
-const MOIS = ['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
+const MOIS_NOW = () => MONTHS_L[LANG];
 const reduceMotion = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- dates ----------
@@ -23,9 +25,9 @@ const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`
 const parseIso = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
 function mondayOf(d){ const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate()-((x.getDay()+6)%7)); return x; }
 const addDays = (d,n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x; };
-const fmtShort = d => d.toLocaleDateString('fr-CA',{day:'numeric',month:'short'}).replace(/[\u202f\u00a0]/g,' ');
-const fmtLong = d => `${d.getDate()} ${MOIS[d.getMonth()]} ${d.getFullYear()}`;
-function rangeText(mon){ const fri = addDays(mon,4); return `${mon.getDate()} ${MOIS[mon.getMonth()]}${mon.getFullYear()!==fri.getFullYear()?' '+mon.getFullYear():''} au ${fmtLong(fri)}`; }
+const fmtShort = d => d.toLocaleDateString(LOCALE_L[LANG],{day:'numeric',month:'short'}).replace(/[\u202f\u00a0]/g,' ');
+const fmtLong = d => `${d.getDate()} ${MOIS_NOW()[d.getMonth()]}${LANG==='es'?' de':''} ${d.getFullYear()}`;
+function rangeText(mon){ const fri = addDays(mon,4); return `${mon.getDate()} ${MOIS_NOW()[mon.getMonth()]}${mon.getFullYear()!==fri.getFullYear()?' '+mon.getFullYear():''} ${t('week.to')} ${fmtLong(fri)}`; }
 const fmtHM = min => { min = Math.max(0, Math.round(min)); return `${Math.floor(min/60)} h ${pad(min%60)}`; };
 
 // ---------- colors ----------
@@ -48,15 +50,18 @@ if (!Array.isArray(state.settings.jobs) || !state.settings.jobs.length) {
 if ((state.version||0) < 4 && !state.settings.jobs.some(j => j.id === 'scrap')) {
   state.settings.jobs.push({...DEFAULT_JOBS.find(j => j.id === 'scrap')});
 }
-// v4 -> v5: add "Installation structures (côtés)" right after "Structures" for existing users (once)
-if ((state.version||0) < 5 && !state.settings.jobs.some(j => j.id === 'structureSides')) {
+// APK seulement : seuil des heures supp. passé de 40 h à 24 h (une fois)
+if (CAP && (state.version||0) < 5 && state.settings.overFrom === 40) state.settings.overFrom = 24;
+// add "Installation structures (côtés)" right after "Structures" for existing users (once)
+if ((state.version||0) < (CAP ? 6 : 5) && !state.settings.jobs.some(j => j.id === 'structureSides')) {
   const nj = {...DEFAULT_JOBS.find(j => j.id === 'structureSides')};
   const at = state.settings.jobs.findIndex(j => j.id === 'structures');
   if (at >= 0) state.settings.jobs.splice(at + 1, 0, nj); else state.settings.jobs.push(nj);
 }
-state.version = 5;
+state.version = CAP ? 6 : 5;
 const S = () => state.settings;
 const JOBS = () => S().jobs;
+const jobLabel = j => (LANG === 'es' && typeof JOB_ES !== 'undefined' && JOB_ES[j.id] && j.label === JOB_ES[j.id][0]) ? JOB_ES[j.id][1] : j.label;
 const userName = () => (S().name || '').trim();
 function save(){ localStorage.setItem(KEY, JSON.stringify(state)); }
 save();
@@ -134,9 +139,9 @@ document.addEventListener('pointerdown', e => {
 let slideDir = '', prevReached = null;
 function render(){
   const mon = parseIso(state.current), w = week();
-  $('#weekRange').textContent = 'Semaine du ' + fmtShort(mon) + ' au ' + fmtShort(addDays(mon,4)) + ' ' + addDays(mon,4).getFullYear();
+  $('#weekRange').textContent = t('week.of', fmtShort(mon), fmtShort(addDays(mon,4)), addDays(mon,4).getFullYear());
   $('#weekPicker').value = state.current;
-  $('#userName').textContent = userName() || 'Touche ⚙️ pour entrer ton nom';
+  $('#userName').textContent = userName() || t('week.enterName');
   const todayIso = iso(new Date());
   const main = $('#days'); main.innerHTML = '';
   main.className = slideDir; slideDir = '';
@@ -146,20 +151,22 @@ function render(){
     card.className = 'card day' + (isToday ? ' today' : '') + (main.className ? '' : ' enter');
     card.style.setProperty('--i', i);
     card.innerHTML = `
-      <div class="dayhead"><h2>${DAYS[i]}${isToday ? '<span class="badge">Aujourd’hui</span>' : ''}</h2>
+      <div class="dayhead"><h2>${DAYS_L[LANG][i]}${isToday ? `<span class="badge">${t('day.today')}</span>` : ''}</h2>
         <span><span class="date">${fmtLong(date)}</span><span class="daytot">${fmtHM(dayMin(d))}</span></span></div>
-      <div class="hours times"><span class="lbl">🕒 Début</span>
-        <input type="time" data-t="start" value="${d.start||''}"><span class="lbl lbl2">Fin</span>
+      <div class="hours times"><span class="lbl">${t('day.start')}</span>
+        <input type="time" data-t="start" value="${d.start||''}"><span class="lbl lbl2">${t('day.end')}</span>
         <input type="time" data-t="end" value="${d.end||''}"></div>
-      <div class="hours"><span class="lbl">⏱ Heures</span>
+      <div class="scanrow"><button type="button" class="scan-pill" data-scan="${i}">${t('scan.pill')}</button></div>
+      <div class="hours"><span class="lbl">${t('day.hours')}</span>
         <input type="number" inputmode="numeric" min="0" max="24" data-f="h" value="${d.h||''}" placeholder="0"><span class="u">h</span>
-        <input type="number" inputmode="numeric" min="0" max="59" data-f="m" value="${d.m||''}" placeholder="00"><span class="u">min</span></div>
+        <input type="number" inputmode="numeric" min="0" max="59" data-f="m" value="${d.m||''}" placeholder="00"><span class="u">${t('day.min')}</span></div>
       <div class="jobs">${JOBS().map(j => `
-        <div class="job${(d.jobs[j.id]||0) > 0 ? ' on' : ''}" style="--c:${j.color};--on:${onColor(j.color)}"><span class="name">${esc(j.label)}</span>
-          <button class="step" data-j="${j.id}" data-d="-1" aria-label="moins ${esc(j.label)}">−</button>
+        <div class="job${(d.jobs[j.id]||0) > 0 ? ' on' : ''}" style="--c:${j.color};--on:${onColor(j.color)}"><span class="name">${esc(jobLabel(j))}</span>
+          <button class="step" data-j="${j.id}" data-d="-1" aria-label="${t('day.minus')} ${esc(jobLabel(j))}">−</button>
           <span class="qty" data-q="${j.id}"><span class="qn">${d.jobs[j.id]||0}</span></span>
-          <button class="step plus" data-j="${j.id}" data-d="1" aria-label="plus ${esc(j.label)}">+</button></div>`).join('')}
+          <button class="step plus" data-j="${j.id}" data-d="1" aria-label="${t('day.plus')} ${esc(jobLabel(j))}">+</button></div>`).join('')}
       </div>`;
+    card.querySelector('.scan-pill').onclick = () => window.Scan && Scan.open(i);
     const hIn = card.querySelector('[data-f="h"]'), mIn = card.querySelector('[data-f="m"]');
     card.querySelectorAll('input[type="time"]').forEach(inp => inp.addEventListener('change', () => {
       d[inp.dataset.t] = inp.value; 
@@ -193,16 +200,16 @@ function render(){
   const wd = new Date().getDay(), endOfWeek = wd === 5 || wd === 6 || wd === 0;
   const isCur = state.current === iso(mondayOf(new Date()));
   $('#pdfBtn').classList.toggle('friday', endOfWeek && isCur);
-  $('#pdfBtn').textContent = endOfWeek && isCur ? '🎉 Fin de semaine — Générer le PDF' : '📄 Générer le PDF';
+  $('#pdfBtn').textContent = endOfWeek && isCur ? t('pdf.btnFriday') : t('pdf.btn');
 }
 
 const RING_R = 50, RING_C = 2 * Math.PI * RING_R;
 function buildSummary(){
   const s = S();
-  $('#summary').innerHTML = `<h2>Résumé de la semaine</h2>
+  $('#summary').innerHTML = `<h2>${t('sum.title')}</h2>
     <div class="sumgrid">
-      <div class="tile total glow" style="--i:0"><div class="k">Total heures</div><div class="v" id="vTotal">0 h 00</div></div>
-      <div class="tile over" id="tOver" style="--i:1"><div class="k">Heures supp. (+${s.overFrom} h)</div><div class="v" id="vOver">0 h 00</div></div>
+      <div class="tile total glow" style="--i:0"><div class="k">${t('sum.total')}</div><div class="v" id="vTotal">0 h 00</div></div>
+      <div class="tile over" id="tOver" style="--i:1"><div class="k">${t('sum.over', s.overFrom)}</div><div class="v" id="vOver">0 h 00</div></div>
       <div class="goal" id="goal" style="--i:2">
         <div class="ringwrap" id="ringWrap">
           <svg viewBox="0 0 120 120" aria-hidden="true">
@@ -210,15 +217,16 @@ function buildSummary(){
             <circle class="rfill" id="rFill" cx="60" cy="60" r="${RING_R}" stroke-dasharray="${RING_C.toFixed(2)}" stroke-dashoffset="${RING_C.toFixed(2)}"/>
             <circle class="rover" id="rOver" cx="60" cy="60" r="${RING_R}" stroke-dasharray="${RING_C.toFixed(2)}" stroke-dashoffset="${RING_C.toFixed(2)}"/>
           </svg>
-          <div class="rcenter"><b id="rPct">0 %</b><small>de ${s.overFrom} h</small></div>
+          <div class="rcenter"><b id="rPct">0 %</b><small>${t('sum.of', s.overFrom)}</small></div>
         </div>
-        <div class="gtext"><div class="gk">Objectif de la semaine</div><div class="gv" id="gMsg">—</div><div class="gs" id="gSub"></div></div>
+        <div class="gtext"><div class="gk">${t('sum.goal')}</div><div class="gv" id="gMsg">—</div><div class="gs" id="gSub"></div></div>
       </div>
-      ${JOBS().map((j,i) => `<div class="tile job-t" style="--c:${j.color};--i:${i+3}"><div class="k">${esc(j.label)}</div><div class="v" data-t="${j.id}">0</div></div>`).join('')}
+      ${JOBS().map((j,i) => `<div class="tile job-t" style="--c:${j.color};--i:${i+3}"><div class="k">${esc(jobLabel(j))}</div><div class="v" data-t="${j.id}">0</div></div>`).join('')}
     </div>`;
   $('#summary').querySelectorAll('.v').forEach(v => v.dataset.val = 0);
   $('#rPct').dataset.val = 0;
 }
+const t_ = (...a) => t(...a);
 function updateSummary(){
   const t = totals(week());
   countTo($('#vTotal'), t.min, fmtHM);
@@ -233,14 +241,14 @@ function updateSummary(){
   const reached = b > 0 ? t.min >= b : false, over = t.over > 0;
   const g = $('#goal'); g.classList.toggle('done', reached && !over); g.classList.toggle('over', over);
   const nb = x => x.replace(/ /g, '\u00a0');
-  $('#gMsg').textContent = over ? 'Heures supp. : ' + nb(fmtHM(t.over)) : reached ? 'Objectif atteint 🎉' : 'Encore ' + nb(fmtHM(b - t.min));
-  $('#gSub').textContent = over ? 'Au-delà de ' + S().overFrom + ' h' : reached ? S().overFrom + ' h complétées' : fmtHM(t.min) + ' sur ' + fmtHM(b);
+  $('#gMsg').textContent = over ? t_('sum.overMsg', nb(fmtHM(t.over))) : reached ? t_('sum.reached') : t_('sum.left', nb(fmtHM(b - t.min)));
+  $('#gSub').textContent = over ? t_('sum.beyond', S().overFrom) : reached ? t_('sum.done', S().overFrom) : t_('sum.on', fmtHM(t.min), fmtHM(b));
   if (prevReached !== null && reached && !prevReached) celebrate();
   prevReached = reached;
 }
 function celebrate(){
   const w = $('#ringWrap'); w.classList.remove('hit'); void w.offsetWidth; w.classList.add('hit');
-  bump(w, 1.12); confetti(); toast('40 h atteintes 🎉'.replace('40', String(S().overFrom)));
+  bump(w, 1.12); confetti(); toast(t_('sum.hit', S().overFrom));
   try { if (navigator.vibrate) navigator.vibrate([12, 40, 18]); } catch(e){}
 }
 
@@ -252,12 +260,12 @@ $('#nextWeek').onclick = () => goWeek(addDays(parseIso(state.current), 7), 'slid
 $('#weekPicker').onchange = e => { if (e.target.value) goWeek(parseIso(e.target.value), e.target.value < state.current ? 'slide-l' : 'slide-r'); };
 $('#newWeekBtn').onclick = () => {
   const next = addDays(parseIso(state.current), 7);
-  if (!confirm(`Commencer la semaine du ${rangeText(next)} ?\nLa semaine actuelle reste sauvegardée (flèche ‹ pour y revenir).`)) return;
-  goWeek(next, 'slide-r'); toast('Nouvelle semaine commencée ✅');
+  if (!confirm(t('conf.newWeek', rangeText(next)))) return;
+  goWeek(next, 'slide-r'); toast(t('toast.newWeek'));
 };
 $('#resetBtn').onclick = () => {
-  if (!confirm('Effacer toutes les heures et quantités de cette semaine ?')) return;
-  state.weeks[state.current] = { days: DAYS.map(emptyDay) }; save(); render(); toast('Semaine réinitialisée');
+  if (!confirm(t('conf.reset'))) return;
+  state.weeks[state.current] = { days: DAYS.map(emptyDay) }; save(); render(); toast(t('toast.reset'));
 };
 
 // ---------- settings ----------
@@ -265,11 +273,11 @@ let draftJobs = [];
 function renderJobEditor(anim){
   const ed = $('#jobEditor');
   ed.innerHTML = draftJobs.map((j,i) => `<div class="jrow${anim === 'all' || (anim === 'last' && i === draftJobs.length-1) ? ' rin' : ''}" style="--i:${anim === 'all' ? Math.min(i, 12) : 0}" data-i="${i}">
-      <input type="color" value="${j.color}" aria-label="Couleur">
-      <input type="text" value="${esc(j.label)}" placeholder="Nom de la tâche" maxlength="30">
-      <button class="mini" data-a="up" aria-label="Monter" ${i===0?'disabled':''}>↑</button>
-      <button class="mini" data-a="down" aria-label="Descendre" ${i===draftJobs.length-1?'disabled':''}>↓</button>
-      <button class="mini del" data-a="del" aria-label="Supprimer">✕</button></div>`).join('') || '<p class="note">Aucune tâche.</p>';
+      <input type="color" value="${j.color}" aria-label="${t('job.color')}">
+      <input type="text" value="${esc(j.label)}" placeholder="${t('job.name')}" maxlength="30">
+      <button class="mini" data-a="up" aria-label="${t('job.up')}" ${i===0?'disabled':''}>↑</button>
+      <button class="mini" data-a="down" aria-label="${t('job.down')}" ${i===draftJobs.length-1?'disabled':''}>↓</button>
+      <button class="mini del" data-a="del" aria-label="${t('job.del')}">✕</button></div>`).join('') || `<p class="note">${t('job.none')}</p>`;
   ed.querySelectorAll('.jrow').forEach(row => {
     const i = Number(row.dataset.i);
     row.querySelector('input[type=color]').oninput = e => { draftJobs[i].color = e.target.value; };
@@ -278,7 +286,7 @@ function renderJobEditor(anim){
       const a = b.dataset.a;
       if (a === 'up' && i > 0) [draftJobs[i-1], draftJobs[i]] = [draftJobs[i], draftJobs[i-1]];
       if (a === 'down' && i < draftJobs.length-1) [draftJobs[i+1], draftJobs[i]] = [draftJobs[i], draftJobs[i+1]];
-      if (a === 'del') { if (!confirm(`Retirer « ${draftJobs[i].label} » de la liste ?\n(Les quantités déjà entrées sont gardées si tu la remets.)`)) return; draftJobs.splice(i,1); }
+      if (a === 'del') { if (!confirm(t('job.confirmDel', draftJobs[i].label))) return; draftJobs.splice(i,1); }
       renderJobEditor();
     });
   });
@@ -297,7 +305,7 @@ $('#addJob').onclick = () => {
   renderJobEditor('last'); const inputs = $('#jobEditor').querySelectorAll('input[type=text]'); inputs[inputs.length-1].focus();
 };
 $('#resetJobs').onclick = () => {
-  if (!confirm('Remettre la liste par défaut (Lona, Papers, …, Structures, Installation structures (côtés), Scrap) ?')) return;
+  if (!confirm(t('job.confirmReset'))) return;
   draftJobs = DEFAULT_JOBS.map(j => ({...j})); renderJobEditor('all');
 };
 $('#setSave').onclick = () => {
@@ -305,7 +313,7 @@ $('#setSave').onclick = () => {
   if (isNaN(ov) || ov < 0) ov = 24;
   const jobs = draftJobs.map(j => ({...j, label: j.label.trim()})).filter(j => j.label);
   state.settings = { name: $('#setName').value.trim().slice(0,60), overFrom: ov, jobs };
-  save(); $('#settings').hidden = true; render(); toast('Réglages enregistrés ✅');
+  save(); $('#settings').hidden = true; render(); toast(t('toast.settings'));
 };
 
 // ---------- confetti (canvas, ~2 s) ----------
@@ -464,7 +472,7 @@ function closePreview(){
 }
 async function renderPdfPages(blob){
   const status = $('#pdfStatus'), pages = $('#pdfPages');
-  status.hidden = false; status.textContent = 'Préparation de l’aperçu…';
+  status.hidden = false; status.textContent = t('pdf.preparing');
   pages.innerHTML = '';
   if (!window.pdfjsLib) throw new Error('pdf.js introuvable');
   const data = new Uint8Array(await blob.arrayBuffer());
@@ -482,7 +490,7 @@ async function renderPdfPages(blob){
     canvas.className = 'pdf-page';
     canvas.width = viewport.width;
     canvas.height = viewport.height;
-    canvas.setAttribute('aria-label', 'Page ' + n);
+    canvas.setAttribute('aria-label', t('pdf.page') + n);
     await page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport }).promise;
     pages.appendChild(canvas);
   }
@@ -490,14 +498,16 @@ async function renderPdfPages(blob){
 }
 function downloadPreview(){
   if (!previewFile) return;
+  if (CAP) { nativeWrite('DOCUMENTS').then(() => toast(t('pdf.saved'))).catch(() => nativeShare().catch(() => toast(t('pdf.cantSave')))); return; }
   const url = previewUrl || URL.createObjectURL(previewFile);
   previewUrl = url;
   const a = document.createElement('a'); a.href = url; a.download = previewFile.name;
   document.body.appendChild(a); a.click(); a.remove();
-  toast('PDF téléchargé ✅');
+  toast(t('pdf.downloaded'));
 }
 async function sharePreview(){
   if (!previewFile) return;
+  if (CAP) { try { await nativeShare(); } catch (e) { toast(t('pdf.cantShare')); } return; }
   if (navigator.canShare && navigator.canShare({ files: [previewFile] })) {
     try { await navigator.share({ files: [previewFile], title: previewFile.name }); return; }
     catch (e) { if (e && e.name === 'AbortError') return; }
@@ -525,11 +535,39 @@ $('#pdfBtn').onclick = async () => {
     catch (err) {
       console.error(err);
       $('#pdfStatus').hidden = false;
-      $('#pdfStatus').textContent = 'Aperçu indisponible — utilise Partager ou Télécharger.';
+      $('#pdfStatus').textContent = t('pdf.unavailable');
     }
-  } catch (e) { console.error(e); alert('Erreur PDF : ' + e.message); }
+  } catch (e) { console.error(e); alert(t('pdf.err') + e.message); }
 };
 
-if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
-render();
+// --- Android (Capacitor) : partage / enregistrement natif du PDF ---
+function blobToB64(b){ return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(b); }); }
+async function nativeWrite(dir){
+  const { Filesystem } = CAP.Plugins;
+  const data = await blobToB64(previewFile);
+  const r = await Filesystem.writeFile({ path: previewFile.name, data, directory: dir, recursive: true });
+  return r.uri;
+}
+async function nativeShare(){
+  const uri = await nativeWrite('CACHE');
+  try { await CAP.Plugins.Share.share({ title: previewFile.name, files: [uri], dialogTitle: t('pdf.shareTitle') }); }
+  catch (e) { if (!/cancel/i.test(String(e && (e.message || e)))) throw e; }
+}
+
+// ---------- langue FR / ES ----------
+function relang(){
+  applyStaticI18n();
+  if (CAP) $('#noteData').textContent = t('note.dataApp');
+  $('#langBtn').textContent = t('lang.btn');
+  render();
+  if (!$('#settings').hidden) renderJobEditor();
+  if (window.FAQ) FAQ.relabel();
+  if (window.Scan) Scan.relabel();
+}
+$('#langBtn').onclick = () => { setLangValue(LANG === 'fr' ? 'es' : 'fr'); relang(); toast(t('lang.toast')); };
+$('#faqBtn').onclick = () => window.FAQ && FAQ.open();
+
+if (!CAP && 'serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
+relang();
+setTimeout(() => { if (window.FAQ) FAQ.dailyAlert(); }, 1400);
 if (!userName() && !localStorage.getItem(KEY + '-asked')) { localStorage.setItem(KEY + '-asked', '1'); openSettings(); }
