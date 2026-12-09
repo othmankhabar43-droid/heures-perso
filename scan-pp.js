@@ -56,8 +56,8 @@
   function rotateCanvas(cv, deg){ const c = canvas(cv.width, cv.height), x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180); x.drawImage(cv, -cv.width / 2, -cv.height / 2); return c; }
   // carte nettoyée : fond aplati, lignes horizontales et verticales effacées (interpolées), contraste étiré
-  function cleanCard(img){
-    const iw = img.width || img.naturalWidth, ih = img.height || img.naturalHeight, k = 2560 / Math.max(iw, ih);
+  function cleanCard(img, side){
+    const iw = img.width || img.naturalWidth, ih = img.height || img.naturalHeight, k = (side || 2560) / Math.max(iw, ih);
     const W = Math.round(iw * k), H = Math.round(ih * k);
     let big = drawScaled(img, W, H);
     const ang = skewAngle(big); if (Math.abs(ang) > 0.3) big = rotateCanvas(big, -ang);
@@ -170,9 +170,14 @@
     const mm = node('M', { k: 'M' }); link(ap, [mm]);
     const pred = N.map(() => []); succ.forEach((ss, a) => ss.forEach(b => pred[b].push(a)));
     const isStart = new Uint8Array(N.length); starts.forEach(s => isStart[s] = 1);
-    return { N, pred, isStart, pen, ends: [mm].concat(ap), lab: Int32Array.from(N.map(n => n.c)), digIdx: '0123456789'.split('').map(c => CI[c]), apIdx: [CI.A, CI.P] };
+    return { N, pred, isStart, pen, ends: [mm].concat(ap), lab: Int32Array.from(N.map(n => n.c)), digIdx: '0123456789'.split('').map(c => CI[c]), apIdx: [CI.A, CI.P], CI };
   }
   function ctcConstrained(R){
+    { // A matriciel souvent lu « R » ou « H », P lu « F » : on regroupe ces formes dans A / P
+      const P2 = new Float32Array(R.P), ci = c => S.graph.CI[c], A = ci('A'), Pp = ci('P'), aAlt = ['R', 'H'].map(ci).filter(x => x), pAlt = ['F'].map(ci).filter(x => x);
+      for (let t = 0; t < R.T; t++){ const o = t * R.C; aAlt.forEach(c => P2[o + A] += R.P[o + c]); pAlt.forEach(c => P2[o + Pp] += R.P[o + c]); }
+      R = { P: P2, T: R.T, C: R.C };
+    }
     const Gr = S.graph, n = Gr.N.length, T = R.T, C = R.C, NEG = -1e9, SS = 2 * n + 1, IB = 2 * n;
     const L = new Float32Array(T * C); for (let i = 0; i < L.length; i++) L[i] = Math.log(Math.max(R.P[i], 1e-9));
     const junk = new Float32Array(T); for (let t = 0; t < T; t++){ let m = -1e9; for (let c = 1; c < C; c++) m = Math.max(m, L[t * C + c]); junk[t] = m - 2.5; }
@@ -214,9 +219,19 @@
 
   // ---------- pipeline ----------
   // -> { lines:[{text,y,x}], stamps:[{mon,day,h,mi,ap,conf,y,text,monFull}], text }
+  // 2 passes au besoin : la taille du texte dépend du cadrage (carte entière ou gros plan) ; le lecteur aime ~50 px de haut
   async function read(img, onStep){
     onStep && onStep('load'); await init();
-    onStep && onStep('clean'); const C = cleanCard(img);
+    const r1 = await readAt(img, 2560, onStep);
+    const hs = r1.lines.filter(l => (l.text.match(/\d/g) || []).length >= 3).map(l => l.h).sort((a, b) => a - b);
+    const med = hs.length ? hs[hs.length >> 1] : 0;
+    if (!med || (med <= 65 && med >= 38)) return r1;
+    const side = Math.max(1200, Math.min(4000, Math.round(2560 * 50 / med)));
+    const r2 = await readAt(img, side, onStep); r2.pass = 2; r2.med1 = med;
+    return r2.stamps.length >= r1.stamps.length ? r2 : r1;
+  }
+  async function readAt(img, side, onStep){
+    onStep && onStep('clean'); const C = cleanCard(img, side);
     onStep && onStep('detect'); const boxes = await detect(C);
     boxes.sort((a, b) => a.cy - b.cy);
     const lines = [], stamps = [];
